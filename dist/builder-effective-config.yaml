@@ -1,0 +1,15 @@
+directories:
+  output: dist
+  buildResources: build
+appId: com.newform.monitor
+productName: Monitor de Expedição
+win:
+  target: nsis
+  icon: Newform.ico
+nsis:
+  oneClick: true
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  runAfterFinish: true
+files: []
+electronVersion: 40.1.0

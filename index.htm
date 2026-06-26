@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Expedição | Newform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f1f5f9; overflow-x: hidden; }
+        .glass-header { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); }
+        .th-custom { padding: 12px 16px; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; background: #f8fafc; border-bottom: 2px solid #e2e8f0; }
+        .input-grid { width: 100%; background: transparent; border: 1px solid transparent; padding: 6px 8px; font-size: 13px; border-radius: 6px; text-transform: uppercase; font-weight: 500; }
+        .input-grid:hover:not(:disabled) { border-color: #e2e8f0; background: white; }
+        .input-grid:focus { border-color: #3b82f6; background: white; outline: none; }
+        .atrasado { background-color: #ef4444 !important; color: white !important; font-weight: 800 !important; border-radius: 4px; padding: 2px 4px; }
+        .status-pill { appearance: none; cursor: pointer; padding: 4px 12px; border-radius: 9999px; font-size: 11px; font-weight: 700; border: 1px solid; outline: none; }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <header class="glass-header border-b border-slate-200 p-4 sticky top-0 z-50 shadow-sm">
+        <div class="max-w-[1800px] mx-auto flex items-center justify-between">
+            <div class="flex items-center gap-6">
+                <h1 class="text-xl font-black text-slate-900 uppercase">Newform <span class="text-blue-600">Expedição</span></h1>
+                <input type="text" id="inputBusca" oninput="filtrarNotas()" placeholder="Pesquisar..." class="w-[300px] bg-slate-100 rounded-xl py-2 px-4 text-sm focus:bg-white outline-none border border-transparent focus:border-blue-400 transition-all">
+                <div id="statusCounter" class="text-xs font-bold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">Sincronizando...</div>
+            </div>
+
+            <div class="flex items-center gap-4">
+                <div class="flex items-center gap-2 border-l pl-4 border-slate-200">
+                    <input type="date" id="exportInicio" class="text-[10px] border rounded p-1 outline-none">
+                    <input type="date" id="exportFim" class="text-[10px] border rounded p-1 outline-none">
+                    <button onclick="exportarExcel()" class="bg-emerald-600 text-white p-2 rounded-xl shadow-md hover:bg-emerald-700">EXCEL</button>
+                </div>
+                <button onclick="carregarDaNuvem()" class="p-2 text-slate-500 hover:bg-slate-100 rounded-lg">🔄</button>
+                <button onclick="adicionarLinha()" class="bg-slate-900 text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-800 transition-all shadow-lg">+ NOVA NOTA</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-[1800px] mx-auto p-6">
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+            <table class="w-full text-left border-collapse">
+                <thead>
+                    <tr>
+                        <th class="th-custom">Nº Nota</th><th class="th-custom">Cliente</th>
+                        <th class="th-custom text-center">Cx</th><th class="th-custom">Cidade</th>
+                        <th class="th-custom text-center">Coleta</th><th class="th-custom text-center">Previsão</th>
+                        <th class="th-custom">Transp.</th><th class="th-custom">Observação</th>
+                        <th class="th-custom text-center">Status</th><th class="th-custom text-center">Entrega</th>
+                        <th class="th-custom text-center">Ações</th>
+                    </tr>
+                </thead>
+                <tbody id="gridBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+    </main>
+
+    <script>
+        const { ipcRenderer } = require('electron');
+        const url_banco = 'http://www.newtransp.kinghost.net/proxy.php';
+        let notasLocais = [];
+        const pesosStatus = { 'VERIFICAR': 1, 'EM ROTA': 2, 'AGUARDANDO': 3, 'ENTREGUE': 4 };
+
+        async function carregarDaNuvem() {
+            try {
+                const response = await fetch(url_banco);
+                const dados = await response.json();
+                if (Array.isArray(dados)) {
+                    const hoje = new Date().toISOString().split('T')[0];
+                    let dadosProcessados = dados.map(n => {
+                        let nota = { ...n, salvo: true };
+                        if (nota.previsao && nota.previsao < hoje && nota.status !== 'ENTREGUE') { nota.status = 'VERIFICAR'; }
+                        return nota;
+                    });
+                    
+                    dadosProcessados.sort((a, b) => {
+                        const pesoA = pesosStatus[a.status] || 99;
+                        const pesoB = pesosStatus[b.status] || 99;
+                        if (pesoA !== pesoB) return pesoA - pesoB;
+                        if (!a.previsao && !b.previsao) return 0;
+                        if (!a.previsao) return 1;
+                        if (!b.previsao) return -1;
+                        return a.previsao.localeCompare(b.previsao);
+                    });
+
+                    notasLocais = dadosProcessados;
+                    ipcRenderer.send('save-all-data', notasLocais);
+                    renderGrid();
+                }
+            } catch (e) {
+                notasLocais = ipcRenderer.sendSync('get-all-data') || [];
+                renderGrid();
+            }
+        }
+
+        window.onload = carregarDaNuvem;
+
+        function renderGrid(lista = notasLocais) {
+            const body = document.getElementById('gridBody');
+            const hoje = new Date().toISOString().split('T')[0];
+            document.getElementById('statusCounter').innerText = `${lista.length} REGISTROS`;
+            body.innerHTML = '';
+
+            // Renderização em fragmento para maior velocidade em listas grandes
+            const fragment = document.createDocumentFragment();
+            lista.forEach(item => {
+                const isBloqueado = item.bloqueado === 1;
+                const camposTrancados = isBloqueado || (item.salvo && item.status !== 'AGUARDANDO');
+                const isAtrasado = item.previsao && item.previsao < hoje && item.status !== 'ENTREGUE';
+                
+                const tr = document.createElement('tr');
+                tr.className = isBloqueado ? "bg-slate-50/50" : "hover:bg-slate-50/80 transition-colors";
+                tr.innerHTML = `
+                    <td class="px-4 py-2"><input ${camposTrancados?'disabled':''} class="input-grid font-bold" value="${item.nota}" oninput="editarValor('${item.id}','nota',this.value)"></td>
+                    <td class="px-4 py-2"><input ${camposTrancados?'disabled':''} class="input-grid" value="${item.cliente}" oninput="editarValor('${item.id}','cliente',this.value)"></td>
+                    <td class="px-4 py-2 text-center w-20"><input ${camposTrancados?'disabled':''} class="input-grid text-center" type="number" value="${item.caixas}" oninput="editarValor('${item.id}','caixas',this.value)"></td>
+                    <td class="px-4 py-2"><input ${camposTrancados?'disabled':''} class="input-grid" value="${item.cidade}" oninput="editarValor('${item.id}','cidade',this.value)"></td>
+                    <td class="px-4 py-2 text-center"><input ${camposTrancados?'disabled':''} type="date" value="${item.coleta||''}" oninput="editarValor('${item.id}','coleta',this.value)" class="text-xs outline-none bg-transparent"></td>
+                    <td class="px-4 py-2 text-center"><input ${camposTrancados?'disabled':''} type="date" value="${item.previsao||''}" oninput="editarValor('${item.id}','previsao',this.value)" class="text-xs outline-none p-1 rounded ${isAtrasado ? 'atrasado' : 'bg-transparent'}"></td>
+                    <td class="px-4 py-2"><input ${camposTrancados?'disabled':''} class="input-grid" value="${item.transp}" oninput="editarValor('${item.id}','transp',this.value)"></td>
+                    <td class="px-4 py-2"><input ${isBloqueado?'disabled':''} class="input-grid" value="${item.observacao||''}" oninput="editarValor('${item.id}','observacao',this.value)" placeholder="..."></td>
+                    <td class="px-4 py-2 text-center">
+                        <select ${isBloqueado?'disabled':''} onchange="editarValor('${item.id}','status',this.value); renderGrid();" class="status-pill ${getStatusClass(item.status)}">
+                            <option value="AGUARDANDO" ${item.status==='AGUARDANDO'?'selected':''}>AGUARDANDO</option>
+                            <option value="EM ROTA" ${item.status==='EM ROTA'?'selected':''}>EM ROTA</option>
+                            <option value="ENTREGUE" ${item.status==='ENTREGUE'?'selected':''}>ENTREGUE</option>
+                            <option value="VERIFICAR" ${item.status==='VERIFICAR'?'selected':''}>VERIFICAR</option>
+                        </select>
+                    </td>
+                    <td class="px-4 py-2 text-center"><input ${isBloqueado?'disabled':''} type="date" value="${item.dataEntrega}" oninput="editarValor('${item.id}','dataEntrega',this.value)" class="text-xs outline-none bg-transparent"></td>
+                    <td class="px-4 py-2 text-center flex gap-2 justify-center">
+                        ${isBloqueado ? '🔒' : `<button onclick="salvarNota('${item.id}')" class="text-[10px] font-extrabold px-3 py-1.5 rounded-lg ${item.salvo ? 'bg-blue-600' : 'bg-emerald-500'} text-white uppercase shadow-md">${item.salvo?'Atualizar':'Salvar'}</button>`}
+                        <button onclick="excluirNota('${item.id}')" class="text-slate-300 hover:text-rose-500 transition-colors">✕</button>
+                    </td>
+                `;
+                fragment.appendChild(tr);
+            });
+            body.appendChild(fragment);
+        }
+
+        function editarValor(id, campo, valor) {
+            const nota = notasLocais.find(n => n.id == id);
+            if (!nota || nota.bloqueado === 1) return;
+            nota[campo] = valor.toUpperCase();
+            if (campo === 'status' && valor === 'ENTREGUE') { nota.dataEntrega = new Date().toISOString().split('T')[0]; }
+        }
+
+        async function salvarNota(id) {
+            const nota = notasLocais.find(n => n.id == id);
+            try {
+                const response = await fetch(url_banco, { method: 'POST', body: JSON.stringify(nota) });
+                if ((await response.json()).status === "sucesso") carregarDaNuvem();
+            } catch (e) { alert("Erro ao salvar."); }
+        }
+
+        async function excluirNota(id) {
+            if (!confirm("Remover nota?")) return;
+            try {
+                const response = await fetch(`${url_banco}?delete=${id}`);
+                if ((await response.json()).status === "sucesso") carregarDaNuvem();
+            } catch (e) { alert("Erro ao remover."); }
+        }
+
+        function getStatusClass(s) {
+            if(s === "EM ROTA") return "bg-amber-50 text-amber-600 border-amber-200";
+            if(s === "ENTREGUE") return "bg-emerald-50 text-emerald-600 border-emerald-200";
+            if(s === "VERIFICAR") return "bg-rose-100 text-rose-700 border-rose-300 font-bold";
+            return "bg-slate-50 text-slate-500 border-slate-200";
+        }
+
+        function filtrarNotas() {
+            const termo = document.getElementById('inputBusca').value.toUpperCase();
+            const filtradas = notasLocais.filter(i => (i.nota?.includes(termo)) || (i.cliente?.includes(termo)) || (i.cidade?.includes(termo)));
+            renderGrid(filtradas);
+        }
+
+        function adicionarLinha() {
+            const nova = { id: Date.now().toString(), nota: "", cliente: "", caixas: "1", cidade: "", coleta: "", previsao: "", transp: "", status: "AGUARDANDO", observacao: "", dataEntrega: "", salvo: false, bloqueado: 0 };
+            notasLocais.unshift(nova);
+            renderGrid();
+        }
+
+        function exportarExcel() {
+            const inicio = document.getElementById('exportInicio').value;
+            const fim = document.getElementById('exportFim').value;
+            if (!inicio || !fim) { alert("Selecione o período."); return; }
+            const dados = notasLocais.filter(i => i.previsao >= inicio && i.previsao <= fim);
+            if (dados.length === 0) { alert("Sem dados."); return; }
+            
+            ipcRenderer.invoke('exportar-excel', { inicio, fim, registros: dados })
+                .then(() => alert("Excel salvo na Área de Trabalho!"));
+        }
+    </script>
+</body>
+</html>
